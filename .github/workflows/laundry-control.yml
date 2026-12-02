@@ -52,8 +52,9 @@ jobs:
             case "$SCHEDULE" in
               "0 22 * * *")
                 tipo="diario"
-                # Previsto 22:00 UTC; tolera hasta 12 h de retraso
-                fecha=$(date -u -d '12 hours ago' +%F)
+                # Previsto 22:00 UTC; resta 22 h para quedarse con el día del
+                # último 22:00 ya pasado: tolera hasta 24 h de retraso
+                fecha=$(date -u -d '22 hours ago' +%F)
                 ;;
               "0 8 * * 1")
                 tipo="semanal"
