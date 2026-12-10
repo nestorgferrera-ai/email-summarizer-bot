@@ -90,11 +90,15 @@ El cuadro de qué puestos tocan cada día está en `lib/laundry-turnos.js`
 | Diario | todos los días a las 23:00 (Canarias) | puestos que han registrado y los que faltan |
 | Semanal | lunes a las 09:00 (Canarias) | cuadro de la semana anterior con los turnos sin registrar resaltados en rojo (email) |
 
-Los dispara `.github/workflows/laundry-control.yml` llamando a `POST /laundry-control/diario|semanal`
-(también se pueden lanzar a mano desde la pestaña *Actions*). Variables de entorno en Render:
+Los disparan dos tareas del Programador de tareas de Windows en el PC de la clínica
+(`Lavanderia - Control diario` y `Lavanderia - Control semanal`) llamando a `POST /laundry-control/diario|semanal`.
+Usan la hora local del PC, que debe estar encendido y con la sesión iniciada; para lanzarlas a mano: Programador de tareas → *Ejecutar*.
+El registro queda en `%LOCALAPPDATA%\ControlLavanderia\registro.log`. El workflow `.github/workflows/laundry-control.yml`
+está **desactivado** en GitHub desde el 10/12/2026 (llegaba con retraso); si se reactiva, los avisos llegarán duplicados. Variables de entorno en Render:
 `LAUNDRY_CONTROL_CHAT_ID` (chat de Telegram que recibe el control; por defecto `TELEGRAM_CHAT_ID`),
-`LAUNDRY_CONTROL_EMAIL_TO` (por defecto `RESUMEN_EMAIL_TO`) y, opcional, `LAUNDRY_CONTROL_TOKEN`
-(el mismo valor como *secret* `LAUNDRY_CONTROL_TOKEN` en GitHub para proteger el endpoint).
+`LAUNDRY_CONTROL_EMAIL_TO` (por defecto `RESUMEN_EMAIL_TO`) y `LAUNDRY_CONTROL_TOKEN`
+(protege el endpoint: sin ella, acepta llamadas sin token; el PC guarda el mismo valor cifrado. Si se cambia, hay que volver a
+ejecutar el instalador en el PC. Para reactivar el workflow, crear también el *secret* `LAUNDRY_CONTROL_TOKEN` en GitHub).
 
 ## 🤖 Servidor MCP — búsqueda de correo para Claude
 

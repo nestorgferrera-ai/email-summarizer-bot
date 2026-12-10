@@ -1893,7 +1893,8 @@ app.post('/laundry-webhook', async (req, res) => {
   }
 });
 
-// Controles de turnos de lavandería. Los dispara GitHub Actions (laundry-control.yml):
+// Controles de turnos de lavandería. Los dispara el Programador de tareas de
+// Windows del PC de la clínica (el workflow laundry-control.yml está desactivado):
 //   POST /laundry-control/diario   → cierre del día (23:00 Canarias)
 //   POST /laundry-control/semanal  → semana anterior completa (lunes 09:00 Canarias)
 // Body opcional { "fecha": "YYYY-MM-DD" } para repetir un control en otra fecha.
