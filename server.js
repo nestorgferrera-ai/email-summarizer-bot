@@ -1612,8 +1612,35 @@ async function sendLaundryControl(kind, fecha) {
   return { ok: true, faltan, telegram, email };
 }
 
+// Registra los comandos en todos los ámbitos (por defecto, chats privados y
+// grupos): si algún ámbito tenía comandos propios, Telegram ignora los del
+// ámbito por defecto y el menú no muestra los nuevos. Reintenta porque Render
+// arranca en frío y la red puede no estar lista en el primer intento.
+const COMMAND_SCOPES = [undefined, { type: 'all_private_chats' }, { type: 'all_group_chats' }];
+
+async function setCommandsEverywhere(token, commands, { menuButton = false, label = '' } = {}) {
+  for (let attempt = 1; attempt <= 4; attempt++) {
+    try {
+      for (const scope of COMMAND_SCOPES) {
+        await axios.post(`https://api.telegram.org/bot${token}/setMyCommands`,
+          scope ? { commands, scope } : { commands }, { timeout: 10000 });
+      }
+      if (menuButton) {
+        await axios.post(`https://api.telegram.org/bot${token}/setChatMenuButton`,
+          { menu_button: { type: 'commands' } }, { timeout: 10000 });
+      }
+      console.log(`✅ Comandos registrados — ${label}`);
+      return true;
+    } catch (err) {
+      console.error(`❌ Error registrando comandos ${label} (intento ${attempt}/4):`, err.response?.data?.description || err.message);
+      if (attempt < 4) await new Promise(r => setTimeout(r, attempt * 5000));
+    }
+  }
+  return false;
+}
+
 async function registerLaundryCommands() {
-  if (!LAUNDRY_CFG.telegram_token) return;
+  if (!LAUNDRY_CFG.telegram_token) return false;
   const commands = [
     { command: 'recepcion', description: 'Registrar recepción de ropa de Selava' },
     { command: 'diario',    description: 'Registrar envío diario a Selava' },
@@ -1623,25 +1650,11 @@ async function registerLaundryCommands() {
     { command: 'miid',      description: 'Ver mi ID de chat (para dar de alta a un usuario)' },
     { command: 'ayuda',     description: 'Ver comandos disponibles' },
   ];
-  try {
-    await axios.post(
-      `https://api.telegram.org/bot${LAUNDRY_CFG.telegram_token}/setMyCommands`,
-      { commands },
-      { timeout: 10000 }
-    );
-    await axios.post(
-      `https://api.telegram.org/bot${LAUNDRY_CFG.telegram_token}/setChatMenuButton`,
-      { menu_button: { type: 'commands' } },
-      { timeout: 10000 }
-    );
-    console.log('✅ Comandos y botón Menú registrados — Bot Lavandería');
-  } catch (err) {
-    console.error('❌ Error registrando comandos lavandería:', err.message);
-  }
+  return setCommandsEverywhere(LAUNDRY_CFG.telegram_token, commands, { menuButton: true, label: 'Bot Lavandería' });
 }
 
 async function registerEmailCommands() {
-  if (!EMAIL_CFG.telegram_token) return;
+  if (!EMAIL_CFG.telegram_token) return false;
   const commands = [
     { command: 'resumen',    description: 'Resumen de los últimos correos' },
     { command: 'semanal',    description: 'Resumen semanal de correos' },
@@ -1651,16 +1664,7 @@ async function registerEmailCommands() {
     { command: 'ia',         description: 'Procesar ahora la carpeta IA' },
     { command: 'ayuda',      description: 'Ver comandos disponibles' },
   ];
-  try {
-    await axios.post(
-      `https://api.telegram.org/bot${EMAIL_CFG.telegram_token}/setMyCommands`,
-      { commands },
-      { timeout: 10000 }
-    );
-    console.log('✅ Comandos registrados — Bot Email');
-  } catch (err) {
-    console.error('❌ Error registrando comandos email:', err.message);
-  }
+  return setCommandsEverywhere(EMAIL_CFG.telegram_token, commands, { label: 'Bot Email' });
 }
 
 // ============================================================================
@@ -1695,6 +1699,8 @@ cron.schedule('0 16 * * 1', () => {
   console.log('⏰ Ejecutando resumen semanal...');
   sendWeeklyEmailSummary();
 });
+// Re-registra los comandos cada 6 h por si Telegram los perdió o el arranque falló
+cron.schedule('0 */6 * * *', () => { registerEmailCommands(); registerLaundryCommands(); });
 console.log('✅ Cron diario: 15:00 UTC (07:00 Canarias)');
 console.log('✅ Cron semanal: lunes 16:00 UTC (08:00 Canarias)');
 
