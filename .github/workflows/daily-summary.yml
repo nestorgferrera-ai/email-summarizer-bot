@@ -6,10 +6,8 @@ name: Resumen diario de correos
 #
 # Canarias cambia de huso horario con el DST (WET/UTC+0 en invierno,
 # WEST/UTC+1 en verano), así que se programan dos horarios en UTC (uno
-# para cada caso). GitHub puede retrasar los cron varias horas, por eso NO
-# se comprueba la hora a la que arranca el job: se decide por QUÉ cron lo
-# disparó y si ese cron es el que corresponde al huso horario vigente. Así
-# un disparo retrasado se ejecuta igualmente y no se envía duplicado.
+# para cada caso) y un paso previo descarta la ejecución que no
+# corresponda a las 07:00 en hora local de Canarias.
 
 on:
   schedule:
@@ -21,16 +19,12 @@ jobs:
   trigger-summary:
     runs-on: ubuntu-latest
     steps:
-      - name: Decidir si este disparo corresponde al huso horario vigente
+      - name: Comprobar hora local en Canarias
         id: check
-        env:
-          EVENT: ${{ github.event_name }}
-          SCHEDULE: ${{ github.event.schedule }}
         run: |
-          offset=$(TZ="Atlantic/Canary" date +%z)
-          if [ "$offset" = "+0100" ]; then expected='0 6 * * *'; else expected='0 7 * * *'; fi
-          echo "Evento: $EVENT · cron: $SCHEDULE · desfase Canarias: $offset · cron esperado: $expected"
-          if [ "$EVENT" = "workflow_dispatch" ] || [ "$SCHEDULE" = "$expected" ]; then
+          hour=$(TZ="Atlantic/Canary" date +%H)
+          echo "Hora actual en Canarias: $hour"
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] || [ "$hour" = "07" ]; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "run=false" >> "$GITHUB_OUTPUT"
@@ -39,5 +33,5 @@ jobs:
       - name: Disparar resumen diario
         if: steps.check.outputs.run == 'true'
         run: |
-          curl -sf --retry 5 --retry-delay 30 --retry-all-errors --max-time 120 -X POST https://email-summarizer-bot.onrender.com/trigger \
+          curl -sf -X POST https://email-summarizer-bot.onrender.com/trigger \
             -H "Content-Type: application/json"
