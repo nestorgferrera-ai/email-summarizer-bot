@@ -343,6 +343,11 @@ En `summarizeEmailsWithClaude()`, ajusta el contenido del `prompt` según tus ne
    El workflow `.github/workflows/health-check.yml` llama a `/health` cada 10 minutos: lo mantiene despierto y comprueba
    con Telegram que los webhooks de los dos bots apuntan a Render (si alguien los ha cambiado, los vuelve a registrar y
    lo anota en los logs con la URL que había). Para ver el estado a mano: https://email-summarizer-bot.onrender.com/health
+4. **Bot de lavandería por polling**: Render (Cloudflare) respondía `429 Too Many Requests` a las peticiones de Telegram,
+   así que el bot de lavandería ya no usa webhook: el servidor pregunta a Telegram por los mensajes nuevos (`getUpdates`).
+   Telegram guarda los mensajes hasta 24 h. El servidor se llama a sí mismo cada 10 min para no dormirse (`KEEP_ALIVE=0`
+   lo desactiva; ojo con las 750 h gratuitas al mes de Render si hay más servicios). `LAUNDRY_MODE=webhook` vuelve al modo
+   anterior. En `/health`, `webhooks.lavanderia.polling.alive` indica si el polling está funcionando.
 2. **Historial**: Los logs se guardan en Render, accesibles desde el dashboard.
 3. **Upgrades**: Si necesitas mayor disponibilidad, Render ofrece planes de pago desde $7/mes.
 
