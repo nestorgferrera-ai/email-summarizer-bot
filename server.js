@@ -1685,6 +1685,62 @@ async function registerWebhooks() {
 }
 
 // ============================================================================
+// SALUD DE LOS WEBHOOKS
+// ============================================================================
+// Si otro proceso (una copia antigua de laundry-bot.js, un script en otro PC,
+// otro servicio con el mismo token...) llama a setWebhook o deleteWebhook,
+// Telegram deja de enviar los mensajes a Render y el bot «se calla» aunque
+// Render diga que el servicio está bien. Al hacer un deploy se vuelve a
+// registrar el webhook y parece que se arregla solo. Esta comprobación pregunta
+// a Telegram adónde envía los mensajes y, si no es aquí, lo corrige y lo deja
+// anotado en los logs (con la URL que había, para saber quién lo cambió).
+const WEBHOOK_BOTS = [
+  { name: 'lavanderia', token: () => LAUNDRY_CFG.telegram_token, path: '/laundry-webhook' },
+  { name: 'email',      token: () => EMAIL_CFG.telegram_token,   path: '/email-webhook' },
+];
+
+async function checkWebhooks({ repair = true } = {}) {
+  const results = {};
+  for (const bot of WEBHOOK_BOTS) {
+    const token = bot.token();
+    const expected = EMAIL_CFG.app_url ? `${EMAIL_CFG.app_url}${bot.path}` : '';
+    const r = { ok: false, expected_url: expected };
+    results[bot.name] = r;
+    if (!token)    { r.error = 'token no configurado'; continue; }
+    if (!expected) { r.error = 'APP_URL no configurada'; continue; }
+    try {
+      const { data } = await axios.get(`https://api.telegram.org/bot${token}/getWebhookInfo`, { timeout: 10000 });
+      const info = data.result || {};
+      r.url = info.url || '';
+      r.pending_update_count = info.pending_update_count || 0;
+      if (info.last_error_date) {
+        r.last_error_date = new Date(info.last_error_date * 1000).toISOString();
+        r.last_error_message = info.last_error_message;
+      }
+      if (r.url !== expected) {
+        console.error(`🚨 Webhook ${bot.name} apuntaba a "${r.url || '(ninguno)'}" en vez de ${expected}`);
+        if (repair) {
+          await axios.post(`https://api.telegram.org/bot${token}/setWebhook`,
+            { url: expected, allowed_updates: ['message', 'callback_query'] }, { timeout: 10000 });
+          console.log(`🔧 Webhook ${bot.name} reparado → ${expected}`);
+          r.repaired_from = r.url || '(ninguno)';
+          r.url = expected;
+        }
+      }
+      r.ok = r.url === expected;
+    } catch (err) {
+      r.error = err.response?.data?.description || err.message;
+    }
+  }
+  return results;
+}
+
+// Mientras el servidor está despierto, comprobarlo cada 10 minutos.
+setInterval(() => {
+  checkWebhooks().catch(err => console.error('❌ Error comprobando webhooks:', err.message));
+}, 10 * 60 * 1000);
+
+// ============================================================================
 // CRON — Resúmenes automáticos de email
 // ============================================================================
 cron.schedule('0 15 * * *', () => {
@@ -1905,6 +1961,8 @@ app.post('/laundry-control/:tipo', async (req, res) => {
   if (LAUNDRY_CFG.control_token && req.get('x-control-token') !== LAUNDRY_CFG.control_token) {
     return res.status(401).json({ status: 'error', message: 'No autorizado' });
   }
+  // Aprovechar la llamada del PC para asegurar que el bot sigue recibiendo mensajes.
+  checkWebhooks().catch(() => {});
   const fecha = req.body?.fecha;
   if (fecha && !/^\d{4}-\d{2}-\d{2}$/.test(fecha)) {
     return res.status(400).json({ status: 'error', message: 'fecha debe tener formato YYYY-MM-DD' });
@@ -1931,6 +1989,21 @@ app.post('/set-menu', async (req, res) => {
 app.post('/trigger', async (req, res) => {
   try { await sendDailyEmailSummary(); res.json({ status: 'ok', message: 'Resumen email enviado' }); }
   catch (err) { res.status(500).json({ status: 'error', message: err.message }); }
+});
+
+// Salud real del bot: pregunta a Telegram si los webhooks apuntan aquí (y los
+// repara si no). 200 = todo bien, 503 = algo falla. Pensado para abrirlo en el
+// navegador o para que un monitor externo lo llame cada pocos minutos.
+app.get('/health', async (req, res) => {
+  const webhooks = await checkWebhooks();
+  const ok = Object.values(webhooks).every(w => w.ok);
+  res.status(ok ? 200 : 503).json({
+    status: ok ? 'ok' : 'error',
+    uptime_min: Math.round(process.uptime() / 60),
+    node: process.version,
+    webhooks,
+    timestamp: new Date(),
+  });
 });
 
 app.get('/status', (req, res) => res.json({

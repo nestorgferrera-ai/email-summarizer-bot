@@ -1,0 +1,26 @@
+name: Salud del bot de lavandería
+
+# Llama a /health cada 10 minutos. El servidor pregunta a Telegram si los
+# webhooks apuntan a Render y, si no, los vuelve a registrar (así el bot no se
+# queda mudo hasta el siguiente deploy manual). De paso evita que el plan
+# gratuito de Render duerma el servicio. Si /health responde con error, el
+# workflow falla y GitHub avisa por correo.
+# GitHub puede retrasar los cron unos minutos; aquí no importa.
+
+on:
+  schedule:
+    - cron: '*/10 * * * *'
+  workflow_dispatch: {}
+
+jobs:
+  health:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Comprobar /health
+        run: |
+          code=$(curl -s -o body.json -w '%{http_code}' --max-time 120 \
+            --retry 2 --retry-delay 30 --retry-all-errors \
+            https://email-summarizer-bot.onrender.com/health || true)
+          echo "HTTP $code"; cat body.json 2>/dev/null; echo
+          test "$code" = "200"
