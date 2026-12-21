@@ -1676,12 +1676,121 @@ async function registerWebhooks() {
     console.log(`✅ Webhook email: ${EMAIL_CFG.app_url}/email-webhook`);
   } catch (err) { console.error('❌ Error webhook email:', err.message); }
 
-  // Webhook del bot de lavandería
+  // Webhook del bot de lavandería (solo si no va por polling)
+  if (LAUNDRY_POLLING) return;
   try {
     await axios.post(`https://api.telegram.org/bot${LAUNDRY_CFG.telegram_token}/setWebhook`,
       { url: `${EMAIL_CFG.app_url}/laundry-webhook`, allowed_updates: ['message', 'callback_query'] }, { timeout: 10000 });
     console.log(`✅ Webhook lavandería: ${EMAIL_CFG.app_url}/laundry-webhook`);
   } catch (err) { console.error('❌ Error webhook lavandería:', err.message); }
+}
+
+// ============================================================================
+// BOT DE LAVANDERÍA POR POLLING
+// ============================================================================
+// Render (su Cloudflare) responde «429 Too Many Requests» a las peticiones que
+// llegan desde Telegram, así que el webhook de lavandería no recibía los
+// mensajes aunque el servidor estuviera bien. Con polling es el servidor el que
+// pregunta a Telegram por los mensajes nuevos (getUpdates): la conexión sale de
+// Render en vez de entrar, y ese bloqueo no la afecta. Telegram guarda los
+// mensajes hasta 24 h, así que si el servidor está dormido se recogen al
+// despertar.
+// LAUNDRY_MODE=webhook vuelve al funcionamiento anterior. Si el bot de
+// lavandería comparte token con el de correo (que sigue por webhook), no se
+// puede usar polling.
+const LAUNDRY_POLLING =
+  (process.env.LAUNDRY_MODE || 'polling').toLowerCase() !== 'webhook' &&
+  !!LAUNDRY_CFG.telegram_token &&
+  LAUNDRY_CFG.telegram_token !== EMAIL_CFG.telegram_token;
+
+const laundryPoll = { running: false, offset: 0, lastOkAt: 0, lastError: '', lastErrorAt: 0, processed: 0 };
+
+function laundryPollState() {
+  const ageS = laundryPoll.lastOkAt ? Math.round((Date.now() - laundryPoll.lastOkAt) / 1000) : null;
+  return {
+    alive: laundryPoll.running && ageS !== null && ageS < 120,
+    last_ok_seconds_ago: ageS,
+    processed_updates: laundryPoll.processed,
+    ...(laundryPoll.lastError ? {
+      last_error: laundryPoll.lastError,
+      last_error_at: new Date(laundryPoll.lastErrorAt).toISOString(),
+    } : {}),
+  };
+}
+
+async function processLaundryUpdate(update) {
+  if (update.message) {
+    const { chat, text, from } = update.message;
+    await handleLaundryMessage(chat.id, text || '', from?.first_name || from?.username || 'Usuario', { from, chat });
+  }
+  if (update.callback_query) {
+    const cb = update.callback_query;
+    await handleLaundryCallback(cb.message.chat.id, cb.data, cb.id);
+  }
+}
+
+async function startLaundryPolling() {
+  if (laundryPoll.running) return;
+  laundryPoll.running = true;
+  const api = `https://api.telegram.org/bot${LAUNDRY_CFG.telegram_token}`;
+  try {
+    // getUpdates no funciona mientras haya un webhook. drop_pending_updates
+    // queda en false para no perder los mensajes que Telegram tenga guardados.
+    await axios.post(`${api}/deleteWebhook`, { drop_pending_updates: false }, { timeout: 10000 });
+    console.log('✅ Bot lavandería en modo polling (webhook eliminado)');
+  } catch (err) {
+    console.error('❌ Error eliminando webhook lavandería:', err.message);
+  }
+  let backoffMs = 1000;
+  while (laundryPoll.running) {
+    try {
+      const { data } = await axios.post(`${api}/getUpdates`, {
+        offset: laundryPoll.offset || undefined,
+        timeout: 25,
+        allowed_updates: ['message', 'callback_query'],
+      }, { timeout: 35000 });
+      laundryPoll.lastOkAt = Date.now();
+      backoffMs = 1000;
+      for (const update of data.result || []) {
+        // Se avanza el offset antes de procesar: si un mensaje da error no se
+        // repite en bucle.
+        laundryPoll.offset = update.update_id + 1;
+        laundryPoll.processed++;
+        try {
+          await processLaundryUpdate(update);
+        } catch (err) {
+          console.error('❌ Error procesando mensaje de lavandería:', err.message);
+        }
+      }
+    } catch (err) {
+      const desc = err.response?.data?.description || err.message;
+      laundryPoll.lastError = desc;
+      laundryPoll.lastErrorAt = Date.now();
+      // 409 = hay un webhook puesto u otro proceso usando getUpdates con el mismo token
+      if (err.response?.status === 409) {
+        console.error(`🚨 Polling lavandería: ${desc}. ¿Otro proceso usa este token?`);
+        await axios.post(`${api}/deleteWebhook`, { drop_pending_updates: false }, { timeout: 10000 }).catch(() => {});
+      } else {
+        console.error('❌ Polling lavandería:', desc);
+      }
+      await new Promise(r => setTimeout(r, backoffMs));
+      backoffMs = Math.min(backoffMs * 2, 30000);
+    }
+  }
+}
+
+// ============================================================================
+// MANTENER DESPIERTO (plan gratuito de Render)
+// ============================================================================
+// Render duerme el servicio tras 15 min sin peticiones entrantes, y entonces el
+// polling se para. Mientras está despierto, se llama a sí mismo cada 10 min
+// por su URL pública. KEEP_ALIVE=0 lo desactiva. (El workflow health-check.yml
+// lo despierta si aun así se duerme.)
+if (process.env.KEEP_ALIVE !== '0' && EMAIL_CFG.app_url) {
+  setInterval(() => {
+    axios.get(`${EMAIL_CFG.app_url}/status`, { timeout: 30000 })
+      .catch(err => console.error('⚠️ Keep-alive:', err.message));
+  }, 10 * 60 * 1000);
 }
 
 // ============================================================================
@@ -1695,19 +1804,21 @@ async function registerWebhooks() {
 // a Telegram adónde envía los mensajes y, si no es aquí, lo corrige y lo deja
 // anotado en los logs (con la URL que había, para saber quién lo cambió).
 const WEBHOOK_BOTS = [
-  { name: 'lavanderia', token: () => LAUNDRY_CFG.telegram_token, path: '/laundry-webhook' },
-  { name: 'email',      token: () => EMAIL_CFG.telegram_token,   path: '/email-webhook' },
+  { name: 'lavanderia', token: () => LAUNDRY_CFG.telegram_token, path: '/laundry-webhook', polling: () => LAUNDRY_POLLING },
+  { name: 'email',      token: () => EMAIL_CFG.telegram_token,   path: '/email-webhook',   polling: () => false },
 ];
 
 async function checkWebhooks({ repair = true } = {}) {
   const results = {};
   for (const bot of WEBHOOK_BOTS) {
     const token = bot.token();
-    const expected = EMAIL_CFG.app_url ? `${EMAIL_CFG.app_url}${bot.path}` : '';
-    const r = { ok: false, expected_url: expected };
+    const polling = bot.polling();
+    // En polling no debe haber webhook: si lo hubiera, getUpdates fallaría.
+    const expected = polling ? '' : (EMAIL_CFG.app_url ? `${EMAIL_CFG.app_url}${bot.path}` : '');
+    const r = { ok: false, mode: polling ? 'polling' : 'webhook', expected_url: expected };
     results[bot.name] = r;
     if (!token)    { r.error = 'token no configurado'; continue; }
-    if (!expected) { r.error = 'APP_URL no configurada'; continue; }
+    if (!polling && !expected) { r.error = 'APP_URL no configurada'; continue; }
     try {
       const { data } = await axios.get(`https://api.telegram.org/bot${token}/getWebhookInfo`, { timeout: 10000 });
       const info = data.result || {};
@@ -1719,7 +1830,12 @@ async function checkWebhooks({ repair = true } = {}) {
       }
       if (r.url !== expected) {
         console.error(`🚨 Webhook ${bot.name} apuntaba a "${r.url || '(ninguno)'}" en vez de ${expected}`);
-        if (repair) {
+        if (repair && polling) {
+          await axios.post(`https://api.telegram.org/bot${token}/deleteWebhook`, {}, { timeout: 10000 });
+          console.log(`🔧 Webhook ${bot.name} eliminado (el bot funciona por polling)`);
+          r.repaired_from = r.url;
+          r.url = '';
+        } else if (repair) {
           await axios.post(`https://api.telegram.org/bot${token}/setWebhook`,
             { url: expected, allowed_updates: ['message', 'callback_query'] }, { timeout: 10000 });
           console.log(`🔧 Webhook ${bot.name} reparado → ${expected}`);
@@ -1728,6 +1844,12 @@ async function checkWebhooks({ repair = true } = {}) {
         }
       }
       r.ok = r.url === expected;
+      if (polling) {
+        // Además, el bucle de polling tiene que estar vivo: última consulta
+        // correcta a Telegram hace menos de 2 minutos.
+        r.polling = laundryPollState();
+        r.ok = r.ok && r.polling.alive;
+      }
     } catch (err) {
       r.error = err.response?.data?.description || err.message;
     }
@@ -1938,15 +2060,7 @@ app.post('/email-webhook', async (req, res) => {
 // Webhook bot de lavandería
 app.post('/laundry-webhook', async (req, res) => {
   res.sendStatus(200);
-  const update = req.body;
-  if (update.message) {
-    const { chat, text, from } = update.message;
-    await handleLaundryMessage(chat.id, text || '', from?.first_name || from?.username || 'Usuario', { from, chat });
-  }
-  if (update.callback_query) {
-    const cb = update.callback_query;
-    await handleLaundryCallback(cb.message.chat.id, cb.data, cb.id);
-  }
+  await processLaundryUpdate(req.body || {});
 });
 
 // Controles de turnos de lavandería. Los dispara el Programador de tareas de
@@ -2022,6 +2136,11 @@ app.listen(PORT, async () => {
   await registerWebhooks();
   await registerEmailCommands();
   await registerLaundryCommands();
+  if (LAUNDRY_POLLING) {
+    startLaundryPolling().catch(err => console.error('❌ Polling lavandería detenido:', err.message));
+  } else {
+    console.log('ℹ️  Bot lavandería en modo webhook');
+  }
 });
 
 process.on('unhandledRejection', (reason) => console.error('❌ Promesa rechazada:', reason));
