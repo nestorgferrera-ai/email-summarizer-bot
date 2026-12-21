@@ -340,6 +340,9 @@ En `summarizeEmailsWithClaude()`, ajusta el contenido del `prompt` según tus ne
 ## 💡 Tips
 
 1. **Free tier de Render**: El servidor se "duerme" después de 15 minutos sin uso. A las 07:00 se despierta automáticamente.
+   El workflow `.github/workflows/health-check.yml` llama a `/health` cada 10 minutos: lo mantiene despierto y comprueba
+   con Telegram que los webhooks de los dos bots apuntan a Render (si alguien los ha cambiado, los vuelve a registrar y
+   lo anota en los logs con la URL que había). Para ver el estado a mano: https://email-summarizer-bot.onrender.com/health
 2. **Historial**: Los logs se guardan en Render, accesibles desde el dashboard.
 3. **Upgrades**: Si necesitas mayor disponibilidad, Render ofrece planes de pago desde $7/mes.
 
