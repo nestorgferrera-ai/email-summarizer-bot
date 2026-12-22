@@ -1,12 +1,12 @@
 # 📧 Email Summarizer Bot
 
-Resume automático de correos Ionos enviados por Telegram cada mañana a las 07:00.
+Resume automático de correos Ionos enviados por Telegram cuando se piden (`/resumen` o `/semanal`).
 
 ## 🚀 Características
 
 - ✅ Lee correos desde Ionos IMAP
 - ✅ Resume con Claude API
-- ✅ Envía por Telegram a las 07:00 (horario España)
+- ✅ Envía por Telegram solo bajo petición: no hay envíos programados
 - ✅ Busca correos desde las 07:00 del día anterior hasta las 07:00 del día actual
 - ✅ Comando `/buscar` en Telegram para buscar correos por texto, remitente o asunto
 - ✅ Comando `/sinleer` en el menú para ver los correos no leídos de un toque
@@ -251,7 +251,7 @@ Respuesta esperada:
 {
   "status": "online",
   "service": "Email Summarizer Bot",
-  "scheduled": "07:00 diariamente"
+  "scheduled": "manual (/resumen y /semanal en Telegram)"
 }
 ```
 
@@ -283,11 +283,8 @@ Deberías recibir un mensaje en Telegram en ~10 segundos.
 - Verifica el token y chat_id
 - Prueba el token: `curl https://api.telegram.org/botTOKEN/getMe`
 
-### El bot no se ejecuta a las 07:00
-- Render usa UTC por defecto
-- El código ajusta a horario España (CET/CEST)
-- Los logs aparecen en el dashboard de Render
-- En el tab **Logs** puedes ver si se ejecutó
+### El resumen no llega solo
+- Es lo esperado: el resumen es manual. Pídelo con `/resumen` (últimos correos) o `/semanal` (últimos 7 días)
 
 ## 📝 Logs y Monitoreo
 
@@ -306,22 +303,6 @@ Cada ejecución registra:
 
 ## 🛠️ Personalizaciones
 
-### Cambiar hora de ejecución
-
-En `email-bot-server.js`, línea ~30:
-```javascript
-summary_hour: 7,      // cambiar a tu preferencia (0-23)
-summary_minute: 0,    // minuto exacto
-range_hour: 7         // la hora del rango (desde esta hora del día anterior)
-```
-
-Para las 08:00:
-```javascript
-summary_hour: 8,
-summary_minute: 0,
-range_hour: 8         // buscaría desde las 08:00 del día anterior
-```
-
 ### Cambiar rango de correos
 
 El rango automático es desde las 07:00 del día anterior hasta las 07:00 del día actual.
@@ -339,7 +320,7 @@ En `summarizeEmailsWithClaude()`, ajusta el contenido del `prompt` según tus ne
 
 ## 💡 Tips
 
-1. **Free tier de Render**: El servidor se "duerme" después de 15 minutos sin uso. A las 07:00 se despierta automáticamente.
+1. **Free tier de Render**: El servidor se "duerme" después de 15 minutos sin uso.
    El workflow `.github/workflows/health-check.yml` llama a `/health` cada 10 minutos: lo mantiene despierto y comprueba
    con Telegram que los webhooks de los dos bots apuntan a Render (si alguien los ha cambiado, los vuelve a registrar y
    lo anota en los logs con la URL que había). Para ver el estado a mano: https://email-summarizer-bot.onrender.com/health

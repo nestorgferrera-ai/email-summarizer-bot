@@ -4,7 +4,6 @@
 // ============================================================================
 
 const express = require('express');
-const cron = require('node-cron');
 const { simpleParser } = require('mailparser');
 const { google } = require('googleapis');
 const axios = require('axios');
@@ -1862,19 +1861,8 @@ setInterval(() => {
   checkWebhooks().catch(err => console.error('❌ Error comprobando webhooks:', err.message));
 }, 10 * 60 * 1000);
 
-// ============================================================================
-// CRON — Resúmenes automáticos de email
-// ============================================================================
-cron.schedule('0 15 * * *', () => {
-  console.log('⏰ Ejecutando resumen diario...');
-  sendDailyEmailSummary();
-});
-cron.schedule('0 16 * * 1', () => {
-  console.log('⏰ Ejecutando resumen semanal...');
-  sendWeeklyEmailSummary();
-});
-console.log('✅ Cron diario: 15:00 UTC (07:00 Canarias)');
-console.log('✅ Cron semanal: lunes 16:00 UTC (08:00 Canarias)');
+// Los resúmenes de correo son solo manuales: /resumen y /semanal en Telegram
+// (o POST /trigger). No hay ningún envío programado.
 
 // ============================================================================
 // RUTAS EXPRESS
@@ -1882,7 +1870,7 @@ console.log('✅ Cron semanal: lunes 16:00 UTC (08:00 Canarias)');
 app.get('/', (req, res) => res.json({
   status: 'online',
   services: ['Email Summarizer', 'Laundry Bot — Albaranes Selava'],
-  schedule: '07:00 diario / 08:00 lunes (Canarias)',
+  schedule: 'manual (/resumen y /semanal en Telegram)',
   timestamp: new Date(),
 }));
 
@@ -2122,7 +2110,7 @@ app.get('/health', async (req, res) => {
 
 app.get('/status', (req, res) => res.json({
   services: { email_bot: 'activo', laundry_bot: 'activo' },
-  config: { schedule: '07:00 Canarias diario', model: EMAIL_CFG.claude_model },
+  config: { schedule: 'manual', model: EMAIL_CFG.claude_model },
   timestamp: new Date(),
 }));
 

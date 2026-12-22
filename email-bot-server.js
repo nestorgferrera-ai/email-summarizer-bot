@@ -4,12 +4,11 @@
 // ============================================================================
 
 const express = require('express');
-const cron = require('node-cron');
 const { simpleParser } = require('mailparser');
 const axios = require('axios');
 require('dotenv').config();
 
-// Módulo de análisis de correos y borradores (arranca su propio cron al importarse)
+// Módulo de análisis de correos y borradores
 const { runEmailAnalysisAndDrafts } = require('./email-analysis-drafts');
 const { connectToImap, closeImap, fetchEmails: fetchInboxEmails } = require('./lib/imap-client');
 
@@ -347,24 +346,8 @@ async function registerTelegramWebhook() {
   }
 }
 
-// ============================================================================
-// PROGRAMAR TAREAS AUTOMÁTICAS
-// ============================================================================
-
-// Resumen diario: 07:00 Canarias = 15:00 UTC (verano)
-cron.schedule('0 15 * * *', () => {
-  console.log('⏰ [' + new Date().toISOString() + '] Ejecutando resumen diario...');
-  sendDailyEmailSummary();
-});
-
-// Resumen semanal: lunes 08:00 Canarias = 16:00 UTC (verano)
-cron.schedule('0 16 * * 1', () => {
-  console.log('⏰ [' + new Date().toISOString() + '] Ejecutando resumen semanal...');
-  sendWeeklyEmailSummary();
-});
-
-console.log('✅ Cron diario: 15:00 UTC (07:00 Canarias)');
-console.log('✅ Cron semanal: lunes 16:00 UTC (08:00 Canarias)');
+// Los resúmenes de correo son solo manuales: /resumen y /semanal en Telegram
+// (o POST /trigger). No hay ningún envío programado.
 
 // ============================================================================
 // RUTAS EXPRESS
@@ -374,7 +357,7 @@ app.get('/', (req, res) => {
   res.json({
     status: 'online',
     service: 'Email Summarizer Bot',
-    scheduled: '07:00 diario / 08:00 lunes semanal (horario Canarias)',
+    scheduled: 'manual (/resumen y /semanal en Telegram)',
     timestamp: new Date()
   });
 });
@@ -471,8 +454,8 @@ app.get('/status', (req, res) => {
     service: 'Email Summarizer',
     status: 'running',
     config: {
-      schedule_daily: '07:00 Canarias (lun-dom)',
-      schedule_weekly: '08:00 Canarias (solo lunes)',
+      schedule_daily: 'manual (/resumen)',
+      schedule_weekly: 'manual (/semanal)',
       model: CONFIG.claude_model,
       webhook_active: !!CONFIG.app_url
     },
